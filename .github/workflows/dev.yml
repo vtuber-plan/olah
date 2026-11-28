@@ -30,3 +30,22 @@ jobs:
         run: |
           cd ${{ github.workspace }}
           python -m pytest tests -m "not live"
+
+      # Tests run from the source tree, where package data is always present.
+      # Build the wheel as well so a packaging regression (e.g. the dashboard
+      # templates silently dropped) fails here instead of in the release.
+      - name: Check the wheel ships the package data
+        run: |
+          cd ${{ github.workspace }}
+          pip install build
+          python -m build --wheel
+          python - <<'EOF'
+          import glob
+          import pathlib
+          import zipfile
+
+          shipped = set(zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist())
+          expected = {str(p.relative_to("src")) for p in pathlib.Path("src/olah/static").rglob("*") if p.is_file()}
+          missing = expected - shipped
+          assert not missing, f"wheel is missing package data: {sorted(missing)}"
+          EOF
