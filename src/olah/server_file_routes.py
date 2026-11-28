@@ -502,9 +502,9 @@ async def lfs_get(dir1: str, dir2: str, hash_repo: str, hash_file: str, request:
 @router.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     return request.app.state.templates.TemplateResponse(
+        request,
         "index.html",
         {
-            "request": request,
             "scheme": request.app.state.app_settings.config.mirror_scheme,
             "netloc": request.app.state.app_settings.config.mirror_netloc,
         },
@@ -521,9 +521,9 @@ async def repos(request: Request):
     spaces_repos = [_repo_name_from_cache_path(repo) for repo in spaces_repos]
 
     return request.app.state.templates.TemplateResponse(
+        request,
         "repos.html",
         {
-            "request": request,
             "datasets_repos": datasets_repos,
             "models_repos": models_repos,
             "spaces_repos": spaces_repos,
