@@ -14,9 +14,9 @@ classifiers = [
 ]
 dependencies = [
     "fastapi>=0.141", "fastapi-utils>=0.8", "httpx>=0.28", "pydantic>=2.13", "pydantic-settings>=2.15",
-    "requests", "toml", "rich>=10.0.0", "shortuuid", "uvicorn", "tenacity>=9", "pytz", "GitPython",
+    "requests", "toml", "rich>=10.0.0", "shortuuid", "uvicorn", "tenacity>=9", "pytz", "GitPython>=3.2.1",
     "PyYAML", "typing_inspect>=0.9.0", "huggingface_hub>=1.27", "jinja2", "python-multipart>=0.0.32",
-    "portalocker>=4", "peewee>=3.19", "brotli>=1.2"
+    "portalocker>=4", "peewee>=3.19", "brotli>=1.2.1"
 ]
 
 [project.optional-dependencies]
