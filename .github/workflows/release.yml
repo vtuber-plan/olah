@@ -126,11 +126,13 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          for attempt in {1..6}; do
+          # PyPI's JSON API has needed several minutes to reflect a successful
+          # upload on every release so far; poll for up to five minutes.
+          for attempt in {1..30}; do
             if python .github/scripts/release.py check-pypi "$VERSION" dist --require-all; then
               exit 0
             fi
-            echo "Waiting for PyPI metadata (attempt $attempt/6)"
+            echo "Waiting for PyPI metadata (attempt $attempt/30)"
             sleep 10
           done
           exit 1
