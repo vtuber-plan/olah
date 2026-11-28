@@ -33,6 +33,11 @@ olah-cli = "olah.server:cli"
 where = ["src"]
 exclude = ["assets*", "benchmark*", "docs", "dist*", "playground*", "scripts*", "tests*"]
 
+[tool.setuptools.package-data]
+# The dashboard templates are plain files inside the package: without this
+# entry setuptools ships a wheel without them and / and /repos return 500.
+olah = ["static/*.html"]
+
 [tool.wheel]
 exclude = ["assets*", "benchmark*", "docs", "dist*", "playground*", "scripts*", "tests*"]
 

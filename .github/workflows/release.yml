@@ -62,6 +62,30 @@ jobs:
           cd "$RUNNER_TEMP"
           wheel-check/bin/python -c 'import importlib.metadata, os; import olah.server; assert importlib.metadata.version("olah") == os.environ["VERSION"]'
           wheel-check/bin/olah-cli --help
+          # The dashboard templates are package data. A wheel without them
+          # imports and starts fine but serves 500 on / and /repos, so the
+          # smoke test has to render them from the installed package.
+          wheel-check/bin/python - <<'EOF'
+          import asyncio
+
+          import httpx
+
+          import olah.server as server
+
+          server.app.state.app_settings = server.AppSettings()
+
+
+          async def check():
+              transport = httpx.ASGITransport(app=server.app)
+              async with httpx.AsyncClient(transport=transport, base_url="http://olah.test") as client:
+                  for path in ("/", "/repos"):
+                      response = await client.get(path)
+                      assert response.status_code == 200, (path, response.status_code)
+                      assert "text/html" in response.headers["content-type"], path
+
+
+          asyncio.run(check())
+          EOF
 
       - name: Preserve the tested distributions for publication and retries
         uses: actions/upload-artifact@v4
