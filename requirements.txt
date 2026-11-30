@@ -6,7 +6,7 @@ pydantic==2.14.4
 pydantic-settings==2.15.0
 toml==0.10.2
 huggingface_hub==2.1.1
-pytest==9.1.1
+pytest==9.2.0
 pytest-asyncio==1.4.0
 PyYAML==6.0.3
 tenacity==9.2.1
