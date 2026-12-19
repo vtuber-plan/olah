@@ -1,3 +1,8 @@
+# Default: upstream PyPI release. For a local fork build with BitTorrent:
+#   docker build -f docker/build@source/dockerfile -t olah:bt .
+# or, from PyPI with the BT extra:
+#   docker build -f docker/build@pypi/dockerfile \
+#     --build-arg OLAH_SOURCE='olah[bt]==0.5.2' -t olah:bt .
 ARG OLAH_SOURCE=olah==0.5.2
 
 FROM python:3.12

@@ -28,6 +28,22 @@ mirror-netloc = "localhost:8090"
 mirror-lfs-netloc = "localhost:8090"
 mirrors-path = ["/data/mirrors"]
 
+# Optional BitTorrent subsystem: needs an image built with the [bt] extra
+# (docker/build@source) and USE_BT=true (or the dashboard toggle). BT stays
+# off otherwise; these keys only pre-set the daemon's BT behavior.
+bt-data-path = "/data/bt-data"
+# bt-max-size = "" # no size cap when unset
+bt-listen-port = 6881
+bt-dht = true
+bt-sources = "pirateface,openface"
+bt-catalog-ttl = 600
+bt-negative-ttl = 86400
+bt-seed-scan-interval = 300
+bt-seed-cleanup = true
+bt-fetch-timeout = 300
+bt-settings-writable = true
+bt-worker-grace = 5
+
 
 [accessibility]
 offline = false

@@ -32,6 +32,23 @@ mirror-netloc = "localhost:8090"
 mirror-lfs-netloc = "localhost:8090"
 mirrors-path = ["./mirrors_dir"]
 
+# Optional BitTorrent subsystem (olah[bt]). BT stays off unless enabled via
+# the dashboard toggle or USE_BT=true, and requires libtorrent (the [bt]
+# extra). bt-data-path lives OUTSIDE repos-path so cache eviction never
+# touches BT data/settings.
+bt-data-path = "./bt-data"
+# bt-max-size = "" # no per-file size cap when unset
+bt-listen-port = 6881
+bt-dht = true
+bt-sources = "pirateface,openface"
+bt-catalog-ttl = 600
+bt-negative-ttl = 86400
+bt-seed-scan-interval = 300
+bt-seed-cleanup = true
+bt-fetch-timeout = 300
+bt-settings-writable = true
+bt-worker-grace = 5
+
 [accessibility]
 offline = false
 

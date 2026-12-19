@@ -12,7 +12,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
-from typing import AsyncIterator, Dict, List, Literal, Optional, Tuple
+from typing import TYPE_CHECKING, AsyncIterator, Dict, List, Literal, Optional, Tuple
 from fastapi import Request, Response
 import fastapi.concurrency
 import httpx
@@ -63,6 +63,9 @@ from olah.constants import CHUNK_SIZE, LFS_FILE_BLOCK, WORKER_API_TIMEOUT
 from olah.utils.zip_utils import Decompressor, decompress_data
 from olah.proxy.result import ProxyResult, single_chunk_body
 from olah.utils.upstream_fallback import is_offline
+
+if TYPE_CHECKING:
+    from olah.bt.source import BtRequestSource
 
 
 XET_RESPONSE_HEADERS = (
@@ -324,6 +327,7 @@ async def _download_block_streaming(
     lo: int,
     hi: int,
     allow_cache: bool,
+    bt_source: Optional["BtRequestSource"] = None,
 ) -> AsyncIterator[bytes]:
     """Download ``[block_start, block_end)`` from upstream and publish it.
 
@@ -336,9 +340,38 @@ async def _download_block_streaming(
     and published. Publishing after the final ``yield`` would make it conditional
     on the consumer pulling once more, which a server that stops at
     content-length does not do -- leaving every response's last block uncached.
+
+    When ``bt_source`` is set and a verified local BT copy of this file exists,
+    the block is read from that copy (digest-checked, off-loop) BEFORE any
+    upstream request. Any pre-yield BT failure falls through to HTTP silently:
+    a client never waits on BT and never sees unverified BT bytes.
     """
     bs = cache_file._get_block_size()
     real_len = block_end - block_start
+    # Verified-BT fast path (inside the caller's per-block .dl.lock, before
+    # HTTP): double-check cache, then read from the verified copy.
+    if bt_source is not None:
+        if cache_file.has_block(block_index):
+            return  # another worker published; caller re-checks from_cache
+        bt_block = await bt_source.read_verified_block(
+            block_index, block_start, block_end
+        )
+        if bt_block is not None and len(bt_block) == real_len:
+            if allow_cache:
+                raw_block = (
+                    bytes(bt_block)
+                    if real_len == bs
+                    else bytes(bt_block) + b"\x00" * (bs - real_len)
+                )
+                try:
+                    await _write_block_safely(cache_file, block_index, raw_block, allow_cache=True)
+                except FileNotFoundError:
+                    pass
+            window = bytes(bt_block[lo:hi])
+            if window:
+                yield window
+            return
+        # BT miss/failure -> existing HTTP path below.
     buf = bytearray()
     sent = lo
     pending = b""
@@ -412,6 +445,7 @@ async def _stream_block_single_flight(
     lo: int,
     hi: int,
     allow_cache: bool,
+    bt_source: Optional["BtRequestSource"] = None,
 ) -> AsyncIterator[bytes]:
     """Yield block-relative ``[lo, hi)`` of ``block_index``, single-flighted.
 
@@ -421,6 +455,10 @@ async def _stream_block_single_flight(
       leader downloads + publishes (streaming to its own client as it goes);
       followers wait for that lock, then serve from cache. A leader that dies
       before publishing is retried by a follower (bounded).
+
+    ``bt_source`` (optional) lets the leader serve the block from a verified
+    local BitTorrent copy before touching upstream; the read happens under the
+    .dl.lock and any failure falls back to HTTP.
     """
     real_len = block_end - block_start
 
@@ -452,6 +490,7 @@ async def _stream_block_single_flight(
             lo,
             hi,
             allow_cache=False,
+            bt_source=bt_source,
         ):
             yield piece
         return
@@ -479,6 +518,7 @@ async def _stream_block_single_flight(
                     lo,
                     hi,
                     allow_cache=True,
+                    bt_source=bt_source,
                 ):
                     yield piece
                 return
@@ -507,6 +547,7 @@ async def _yield_range_blocks(
     range_end_pos: int,
     resume_pos: int,
     allow_cache: bool,
+    bt_source: Optional["BtRequestSource"] = None,
 ) -> AsyncIterator[bytes]:
     """Yield the client-requested slice of each block in ``[resume_pos, range_end_pos)``.
 
@@ -534,6 +575,7 @@ async def _yield_range_blocks(
             lo=lo,
             hi=hi,
             allow_cache=allow_cache,
+            bt_source=bt_source,
         ):
             if piece:
                 yield piece
@@ -549,6 +591,7 @@ async def _file_chunk_get(
     allow_cache: bool,
     file_size: int,
     expected_etag: Optional[str] = None,
+    bt_source: Optional["BtRequestSource"] = None,
 ):
     # Redirect Chunks
     cfg = app.state.app_settings.config
@@ -606,6 +649,7 @@ async def _file_chunk_get(
                         range_end_pos=range_end_pos,
                         resume_pos=range_start_pos,
                         allow_cache=allow_cache,
+                        bt_source=bt_source,
                     ):
                         yield piece
                 else:
@@ -637,6 +681,7 @@ async def _file_chunk_get(
                             range_end_pos=range_end_pos,
                             resume_pos=cur_pos,
                             allow_cache=allow_cache,
+                            bt_source=bt_source,
                         ):
                             if piece:
                                 yield piece
@@ -660,6 +705,7 @@ async def _stream_single_range(
     file_size: int,
     expected_etag: Optional[str] = None,
     requested_range: Optional[Tuple[int, int]] = None,
+    bt_source: Optional["BtRequestSource"] = None,
 ) -> AsyncIterator[bytes]:
     range_headers = dict(headers)
     if requested_range is None:
@@ -678,6 +724,7 @@ async def _stream_single_range(
         allow_cache=allow_cache,
         file_size=file_size,
         expected_etag=expected_etag,
+        bt_source=bt_source,
     ):
         yield chunk
 
@@ -1118,6 +1165,7 @@ async def _file_realtime_stream(
                 return redirect
     # Canonical repos (org=None, e.g. "bert-base-uncased") are ordinary HF
     # repos; paths-info handles them the same as org/<repo> names.
+    lfs_oid = None
     if repo_type is not None and repo is not None and file_path is not None and commit is not None:
         generator = await pathsinfo_generator(
             app,
@@ -1198,8 +1246,19 @@ async def _file_realtime_stream(
     # upstream-derived etag for both the response and cache revalidation.
     if expected_etag is not None:
         etag = expected_etag
+    # BT background acquisition: as soon as the eligible GET context resolves
+    # (raw lfs.oid known), enqueue the warm. Never awaited -- the response
+    # streams from cache/HTTP normally either way.
+    from olah.bt.source import build_bt_source
+
+    bt_source = build_bt_source(
+        app, repo_type, org, repo, commit, file_path, file_size, lfs_oid, allow_cache, method
+    )
+    if bt_source is not None:
+        bt_source.trigger_acquisition()
     return await _build_file_response(
-        app, save_path, request_headers, method, hf_url, file_size, etag, allow_cache, commit
+        app, save_path, request_headers, method, hf_url, file_size, etag, allow_cache, commit,
+        bt_source=bt_source,
     )
 
 
@@ -1213,6 +1272,7 @@ async def _build_file_response(
     etag: Optional[str],
     allow_cache: bool,
     commit: Optional[str],
+    bt_source: Optional["BtRequestSource"] = None,
 ) -> ProxyResult:
     """Build the ranged response (headers + streaming body) for a file served
     from ``upstream_url`` and cached at ``save_path``.
@@ -1306,6 +1366,7 @@ async def _build_file_response(
                         allow_cache=allow_cache,
                         file_size=file_size,
                         expected_etag=cache_expected_etag,
+                        bt_source=bt_source,
                     ):
                         yield each_chunk
                 elif len(all_ranges) == 1:
@@ -1320,6 +1381,7 @@ async def _build_file_response(
                         file_size=file_size,
                         expected_etag=cache_expected_etag,
                         requested_range=all_ranges[0],
+                        bt_source=bt_source,
                     ):
                         yield each_chunk
                 else:
@@ -1336,6 +1398,7 @@ async def _build_file_response(
                             file_size=file_size,
                             expected_etag=cache_expected_etag,
                             requested_range=(start_pos, end_pos),
+                            bt_source=bt_source,
                         ):
                             yield each_chunk
                         yield b"\r\n"

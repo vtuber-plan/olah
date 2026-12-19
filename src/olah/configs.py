@@ -115,6 +115,29 @@ class OlahConfig(object):
         self.metadata_cache_ttl: int = 600
         self.metadata_stale_if_error: int = 24 * 60 * 60
 
+        # Optional BitTorrent subsystem (olah[bt]). All keys default to safe
+        # values; BT stays inert unless libtorrent is installed AND the operator
+        # (or the dashboard toggle, persisted) enables it. bt-data-path lives
+        # OUTSIDE repos_path so cache eviction never touches BT data/settings.
+        self.bt_data_path: str = "./bt-data"
+        self.bt_max_size: Optional[int] = None
+        self.bt_listen_port: int = 6881
+        self.bt_dht: bool = True
+        self.bt_sources: str = "pirateface,openface"
+        self.bt_catalog_ttl: int = 600
+        self.bt_negative_ttl: int = 86400
+        self.bt_seed_scan_interval: int = 300
+        self.bt_seed_cleanup: bool = True
+        # Seconds an active fetch child may see NO download progress before it
+        # is failed as transient (a dead swarm must never wedge the per-torrent
+        # queue and leak interest refcounts forever). Progress resets the
+        # window, so slow-but-alive swarms are never cut off. 0 disables it.
+        self.bt_fetch_timeout: int = 300
+        # No auth on BT settings by design (protected reverse proxy assumed);
+        # operators may flip this to make the settings API read-only (403).
+        self.bt_settings_writable: bool = True
+        self.bt_worker_grace: int = 5
+
         self.hf_scheme: str = "https"
         self.hf_netloc: str = "huggingface.co"
         self.hf_lfs_netloc: str = "cdn-lfs.huggingface.co"
@@ -198,6 +221,20 @@ class OlahConfig(object):
                 self.xet_passthrough_min_size = xet_min_size
             self.metadata_cache_ttl = basic.get("metadata-cache-ttl", self.metadata_cache_ttl)
             self.metadata_stale_if_error = basic.get("metadata-stale-if-error", self.metadata_stale_if_error)
+
+            # BitTorrent subsystem (olah[bt]); all keys optional.
+            self.bt_data_path = basic.get("bt-data-path", self.bt_data_path)
+            self.bt_max_size = convert_to_bytes(basic.get("bt-max-size", self.bt_max_size))
+            self.bt_listen_port = basic.get("bt-listen-port", self.bt_listen_port)
+            self.bt_dht = basic.get("bt-dht", self.bt_dht)
+            self.bt_sources = basic.get("bt-sources", self.bt_sources)
+            self.bt_catalog_ttl = basic.get("bt-catalog-ttl", self.bt_catalog_ttl)
+            self.bt_negative_ttl = basic.get("bt-negative-ttl", self.bt_negative_ttl)
+            self.bt_seed_scan_interval = basic.get("bt-seed-scan-interval", self.bt_seed_scan_interval)
+            self.bt_seed_cleanup = basic.get("bt-seed-cleanup", self.bt_seed_cleanup)
+            self.bt_fetch_timeout = basic.get("bt-fetch-timeout", self.bt_fetch_timeout)
+            self.bt_settings_writable = basic.get("bt-settings-writable", self.bt_settings_writable)
+            self.bt_worker_grace = basic.get("bt-worker-grace", self.bt_worker_grace)
 
             self.hf_scheme = basic.get("hf-scheme", self.hf_scheme)
             self.hf_netloc = basic.get("hf-netloc", self.hf_netloc)
