@@ -134,7 +134,18 @@ async def check_disk_usage() -> None:
 async def lifespan(app: FastAPI):
     await check_hf_connection()
     await check_disk_usage()
-    yield
+    # Optional BitTorrent subsystem (olah[bt]). Missing libtorrent, owner-lock
+    # contention, or multiple workers degrade to available=False -- olah then
+    # serves exactly as before. Config errors (nested paths) fail startup loudly.
+    from olah.bt.engine import BtManager
+
+    bt_manager = BtManager(app.state.app_settings.config)
+    app.state.bt_manager = bt_manager
+    try:
+        await bt_manager.start()
+        yield
+    finally:
+        await bt_manager.shutdown()
 
 
 app = FastAPI(lifespan=lifespan, debug=False)
@@ -346,6 +357,15 @@ def run_server(args):
             raise ValueError("--workers > 1 requires --config <toml>; each worker re-reads it.")
         os.environ["OLAH_CONFIG"] = config_path
         os.environ.setdefault("OLAH_LOG_PATH", getattr(args, "log_path", "./logs"))
+        # BT is single-process only: parallel workers would each open a session
+        # on the same bt-data dir. Disable it up front; each worker's lifespan
+        # then reports available=False reason=multi_worker.
+        os.environ["OLAH_BT_DISABLED"] = "1"
+        print(
+            "WARNING: multi-worker mode disables the BitTorrent subsystem "
+            "(olah[bt] is single-process only). Olah serves exactly as without it.",
+            file=sys.stderr,
+        )
         uvicorn.run(
             "olah.server:app",
             host=args.host,

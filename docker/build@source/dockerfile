@@ -5,7 +5,7 @@ WORKDIR /app
 RUN pip3 install --upgrade pip
 
 COPY . /app
-RUN pip3 install --no-cache-dir -e .
+RUN pip3 install --no-cache-dir -e ".[bt]"
 
 EXPOSE 8090
 

@@ -21,9 +21,13 @@ from olah.server_file_routes import (
     lfs_proxy_common,
     router as file_router,
 )
+from olah.bt.routes import router as bt_router
 
 
 router = APIRouter()
+# BT settings routes (/api/settings/bt) must register before the HF API
+# catch-all (/api/{repo_type}/{org_repo}) or they are shadowed by it.
+router.include_router(bt_router)
 router.include_router(api_router)
 router.include_router(file_router)
 

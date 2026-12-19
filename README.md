@@ -153,6 +153,26 @@ There is also a ready-made compose file with a `configs.toml` template under [`d
 cd docker/up
 docker compose up -d
 ```
+The compose template maps `6881/tcp` and `6881/udp` (BitTorrent), persists BT state
+on a `./bt-data` volume, and passes `USE_BT` / `BT_SEED_RATIO` through the
+environment (both default off).
+
+The published image does not include BitTorrent (no libtorrent). To use BT from
+Docker, build a local image from this repository's sources — the build installs
+the `olah[bt]` extra:
+```bash
+docker build -f docker/build@source/dockerfile -t olah:bt .
+```
+or install a PyPI release with the extra:
+```bash
+docker build -f docker/build@pypi/dockerfile \
+  --build-arg OLAH_SOURCE='olah[bt]==0.5.2' -t olah:bt .
+```
+Then run the compose with that image and BT enabled:
+```bash
+cd docker/up
+OLAH_IMAGE=olah:bt USE_BT=true docker compose up -d
+```
 
 ## More Configurations
 
@@ -233,6 +253,66 @@ allow = false
 - `offline`: Sets whether the Olah mirror site enters offline mode, no longer making requests to the Hugging Face official site for data updates. However, cached repositories can still be downloaded.
 - `proxy`: Determines if the repository can be accessed through a proxy. By default, all repositories are allowed. The `repo` field is used to match the repository name. Regular expressions and wildcards can be used by setting `use_re` to control whether to use regular expressions (default is to use wildcards). The `allow` field controls whether the repository is allowed to be proxied.
 - `cache`: Determines if the repository will be cached. By default, all repositories are allowed. The `repo` field is used to match the repository name. Regular expressions and wildcards can be used by setting `use_re` to control whether to use regular expressions (default is to use wildcards). The `allow` field controls whether the repository is allowed to be cached.
+
+## BitTorrent (Optional)
+
+Olah can optionally use BitTorrent swarms (PirateFace / OpenFace) as a verified secondary source for
+model files. This feature is **off by default** and requires the optional extra:
+
+```bash
+pip install "olah[bt]"   # installs libtorrent==2.1.3
+```
+
+Without the extra, Olah behaves exactly as before — no BitTorrent code runs.
+
+### How it works
+
+- **First fetch always comes from Hugging Face.** On an eligible GET (LFS file, cacheable route),
+  Olah enqueues a *background* acquisition job and streams the response from cache/HTTP as usual —
+  the client never waits on BitTorrent and never receives unverified swarm bytes.
+- The background job downloads the file via libtorrent, verifies its SHA-256 against the
+  `lfs.oid` reported by the Hub, and records a per-block digest manifest.
+- Later blocks/requests for that file (including after Olah cache eviction) are served from the
+  verified local copy, with every block digest-checked before use; any failure falls back to HTTP
+  transparently.
+- Complete verified files can be seeded back until a configured ratio (see below).
+
+### Configuration
+
+Toggle in the dashboard (persisted, `POST /api/settings/bt`), or via environment variables:
+
+| Env var | Values | Effect |
+|---------|--------|--------|
+| `USE_BT` | `true` / `false` | Locks the Use-BitTorrent toggle (invalid values fail startup) |
+| `BT_SEED_RATIO` | `0`, `1`, `2`, `5`, `10`, `-1` | Seed-back target. `0`/off = no post-download seeding, `-1` = forever |
+
+TOML keys (section `[basic]`): `bt-data-path` (default `./bt-data`, stored **outside** `repos-path`
+so cache eviction never touches it), `bt-max-size`, `bt-listen-port` (default `6881`), `bt-dht`,
+`bt-sources` (default `"pirateface,openface"`), `bt-catalog-ttl`, `bt-negative-ttl`,
+`bt-seed-scan-interval`, `bt-seed-cleanup`, `bt-settings-writable`, `bt-worker-grace`,
+`bt-fetch-timeout` (default `300`: seconds without download progress before a stalled active
+fetch is failed as transient and retried later; progress resets the window, `0` disables).
+
+Status/controls: `GET /api/settings/bt` and the dashboard section. No auth is applied to these
+settings (assume a protected reverse proxy); set `bt-settings-writable = false` to make them
+read-only.
+
+### Operational notes
+
+- **Single process only.** `--workers > 1` disables BitTorrent (each worker logs the reason).
+  Two Olah instances sharing one `bt-data-path` are also refused (owner lock).
+- **Docker:** map `6881/tcp` **and** `6881/udp` for swarm connectivity (the
+  `docker/up` compose file does this, persists BT state on a `./bt-data` volume,
+  and passes `USE_BT` / `BT_SEED_RATIO` through). BT needs an image built with
+  the `olah[bt]` extra — see "Run with Docker". The engine waits
+  `bt-worker-grace` seconds (default 5) at startup so multi-worker setups are
+  detected and BT stays disabled there.
+- **Privacy:** a running BitTorrent client exposes your IP to peers. Leech-time uploads to the
+  swarm while downloading are inherent BitTorrent behavior; ratio `0` only disables *post-download*
+  seeding.
+- **Disk:** BT data lives next to (not inside) the Olah cache, so a fully cached file may exist
+  twice on disk during seeding.
+- Gated repositories (terms-required) are skipped; magnet-only listings are not accepted in v1.
 
 ## Future Work
 

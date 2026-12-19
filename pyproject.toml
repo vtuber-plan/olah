@@ -21,6 +21,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["black==26.10.1", "pylint==4.1.1", "pytest==9.1.1", "pytest-asyncio==1.4.0"]
+# Optional BitTorrent subsystem (olah[bt]). Never a base dependency: olah
+# imports and tests run fine without libtorrent installed.
+bt = ["libtorrent==2.1.3"]
 
 [project.urls]
 "Homepage" = "https://github.com/vtuber-plan/olah"
